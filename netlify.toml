@@ -1,0 +1,21 @@
+[build]
+  # NPM_FLAGS 让 Netlify 跳过自动依赖安装，改由下面这条命令自己装，
+  # 避免「package-lock 与 package.json 不同步」导致 npm ci 直接失败。
+  command = "npm install --omit=dev --no-audit --no-fund"
+  publish = "public"
+  functions = "netlify/functions"
+
+[build.environment]
+  NPM_FLAGS = "--version"
+  NODE_VERSION = "20"
+
+# 所有请求都交给 Express 处理，路径前缀在函数里剥掉
+[[redirects]]
+  from = "/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+  force = true
+
+[functions]
+  node_bundler = "esbuild"
+  external_node_modules = ["sequelize", "pg", "pg-hstore", "bcryptjs"]
