@@ -8,6 +8,9 @@
 [build.environment]
   NPM_FLAGS = "--version"
   NODE_VERSION = "20"
+  # NODE_ENV=production 的值必然出现在仓库的 Dockerfile / docs / 配置里，
+  # 关掉对这一个键的密钥扫描，否则 Netlify 会判"检测到密钥"直接失败构建。
+  SECRETS_SCAN_OMIT_KEYS = "NODE_ENV"
 
 # 所有请求都交给 Express 处理，路径前缀在函数里剥掉
 [[redirects]]
