@@ -1,43 +1,45 @@
 version: '3.8'
 
-services:
-  frontend:
-    build:
-      context: ..
-      dockerfile: server/Dockerfile.frontend
-    ports:
-      - "5173:80"
-    depends_on:
-      - backend
+# 后端 + 数据库。前端在独立仓库 mall-frontend，不在这里一起构建：
+# 需要一起跑时，在 mall-frontend 里用自己的 compose 或 npm run dev 指过来即可。
 
-  backend:
+services:
+  api:
     build:
-      context: ./server
+      context: .
       dockerfile: Dockerfile
     ports:
       - "3000:3000"
     environment:
       - NODE_ENV=production
       - PORT=3000
-      - DB_HOST=your_db_host
+      - DB_HOST=db
       - DB_PORT=5432
-      - DB_NAME=ecommerce
-      - DB_USER=your_db_user
-      - DB_PASSWORD=your_db_password
-      - JWT_SECRET=your_jwt_secret
+      - DB_NAME=mall
+      - DB_USER=mall
+      - DB_PASSWORD=mall_password
+      - JWT_SECRET=change_me_in_production
       - JWT_EXPIRES_IN=7d
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
 
   db:
     image: postgres:15-alpine
     environment:
-      - POSTGRES_DB=ecommerce
-      - POSTGRES_USER=your_db_user
-      - POSTGRES_PASSWORD=your_db_password
+      - POSTGRES_DB=mall
+      - POSTGRES_USER=mall
+      - POSTGRES_PASSWORD=mall_password
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
       - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mall -d mall"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     restart: unless-stopped
 
 volumes:

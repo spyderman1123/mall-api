@@ -101,7 +101,9 @@ const Order = sequelize.define('Order', {
   createdAt: 'created_at',
   updatedAt: 'updated_at',
   hooks: {
-    beforeCreate: (order) => {
+    // 用 beforeValidate 而不是 beforeCreate：Sequelize 先校验再执行 beforeCreate，
+    // 用 beforeCreate 会先撞上 order_no 的非空校验，订单永远创建不出来。
+    beforeValidate: (order) => {
       if (!order.order_no) {
         order.order_no = 'ORD' + Date.now() + uuidv4().slice(0, 8).toUpperCase();
       }

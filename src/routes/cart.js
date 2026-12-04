@@ -36,17 +36,19 @@ router.get('/', authMiddleware, async (req, res) => {
 
     if (!cart) {
       cart = await Cart.create({ user_id: req.userId });
-      cart.items = [];
     }
 
-    const totalPrice = cart.items.reduce((sum, item) => {
+    // 新建的 cart 没有 items 关联数据，统一兜底成空数组，避免 reduce 崩在 undefined 上
+    const items = cart.items || [];
+
+    const totalPrice = items.reduce((sum, item) => {
       return sum + parseFloat(item.product.price) * item.quantity;
     }, 0);
 
     res.json({
       success: true,
       data: {
-        items: cart.items.map(item => ({
+        items: items.map(item => ({
           id: item.cart_item_id,
           productId: item.product_id,
           quantity: item.quantity,
@@ -54,7 +56,7 @@ router.get('/', authMiddleware, async (req, res) => {
           subtotal: parseFloat(item.product.price) * item.quantity
         })),
         totalPrice,
-        totalCount: cart.items.reduce((sum, item) => sum + item.quantity, 0)
+        totalCount: items.reduce((sum, item) => sum + item.quantity, 0)
       }
     });
   } catch (error) {

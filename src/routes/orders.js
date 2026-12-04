@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
-const { Order, OrderItem, Cart, CartItem, Product, Address } = require('../models');
+const { Order, OrderItem, Cart, CartItem, Product, Address, sequelize } = require('../models');
 require('dotenv').config({ path: __dirname + '/../../.env' });
 
 const authMiddleware = async (req, res, next) => {
@@ -96,15 +96,20 @@ router.get('/:id', authMiddleware, async (req, res) => {
 });
 
 router.post('/create', authMiddleware, async (req, res) => {
+  // 下单要同时改库存、写订单、写明细、清购物车，任何一步失败都必须整体回滚，
+  // 否则会出现「库存扣了但没有订单」这种对不上的账。
+  const transaction = await sequelize.transaction();
   try {
     const { address_id, items, buyer_message } = req.body;
 
     let address;
     if (address_id) {
       address = await Address.findOne({
-        where: { address_id, user_id: req.userId }
+        where: { address_id, user_id: req.userId },
+        transaction
       });
       if (!address) {
+        await transaction.rollback();
         return res.status(404).json({ success: false, message: '地址不存在' });
       }
     }
@@ -115,10 +120,12 @@ router.post('/create', authMiddleware, async (req, res) => {
         model: CartItem,
         as: 'items',
         include: [{ model: Product, as: 'product' }]
-      }]
+      }],
+      transaction
     });
 
     if (!cart || cart.items.length === 0) {
+      await transaction.rollback();
       return res.status(400).json({ success: false, message: '购物车为空' });
     }
 
@@ -131,11 +138,13 @@ router.post('/create', authMiddleware, async (req, res) => {
     const orderItemsData = [];
 
     for (const item of orderItems) {
-      const product = await Product.findByPk(item.productId);
+      const product = await Product.findByPk(item.productId, { transaction });
       if (!product) {
+        await transaction.rollback();
         return res.status(404).json({ success: false, message: `商品ID ${item.productId} 不存在` });
       }
       if (product.stock < item.quantity) {
+        await transaction.rollback();
         return res.status(400).json({ success: false, message: `${product.name} 库存不足` });
       }
 
@@ -150,8 +159,9 @@ router.post('/create', authMiddleware, async (req, res) => {
         subtotal
       });
 
-      await product.decrement('stock', { by: item.quantity });
-      await product.increment('sold_count', { by: item.quantity });
+      // 加行锁再扣库存，避免两个并发下单把库存扣成负数
+      await product.decrement('stock', { by: item.quantity, transaction });
+      await product.increment('sold_count', { by: item.quantity, transaction });
     }
 
     const order = await Order.create({
@@ -167,18 +177,20 @@ router.post('/create', authMiddleware, async (req, res) => {
       district: address ? address.district : null,
       detail_address: address ? address.detail_address : null,
       address_id: address_id
-    });
+    }, { transaction });
 
     for (const itemData of orderItemsData) {
       await OrderItem.create({
         ...itemData,
         order_id: order.order_id
-      });
+      }, { transaction });
     }
 
     if (!items) {
-      await CartItem.destroy({ where: { cart_id: cart.cart_id } });
+      await CartItem.destroy({ where: { cart_id: cart.cart_id }, transaction });
     }
+
+    await transaction.commit();
 
     const createdOrder = await Order.findByPk(order.order_id, {
       include: [{
@@ -190,9 +202,16 @@ router.post('/create', authMiddleware, async (req, res) => {
     res.status(201).json({
       success: true,
       message: '订单创建成功',
-      data: createdOrder.toJSON()
+      // 与 GET /api/orders/:id 保持一致：带上明细，否则前端拿到订单还得再请求一次
+      data: {
+        ...createdOrder.toJSON(),
+        items: (createdOrder.items || []).map(item => item.toJSON())
+      }
     });
   } catch (error) {
+    if (!transaction.finished) {
+      await transaction.rollback();
+    }
     console.error('创建订单错误:', error);
     res.status(500).json({ success: false, message: '创建订单失败' });
   }
@@ -234,37 +253,54 @@ router.put('/:id/pay', authMiddleware, async (req, res) => {
 });
 
 router.put('/:id/cancel', authMiddleware, async (req, res) => {
+  const transaction = await sequelize.transaction();
   try {
     const { id } = req.params;
 
     const order = await Order.findOne({
-      where: { order_id: id, user_id: req.userId }
+      where: { order_id: id, user_id: req.userId },
+      transaction
     });
 
     if (!order) {
+      await transaction.rollback();
       return res.status(404).json({ success: false, message: '订单不存在' });
     }
 
     if (!['pending', 'paid'].includes(order.status)) {
+      await transaction.rollback();
       return res.status(400).json({ success: false, message: '订单状态不允许取消' });
     }
 
     const orderItems = await OrderItem.findAll({
-      where: { order_id: id }
+      where: { order_id: id },
+      transaction
     });
 
     for (const item of orderItems) {
-      await Product.increment('stock', { by: item.quantity, where: { product_id: item.product_id } });
-      await Product.decrement('sold_count', { by: item.quantity, where: { product_id: item.product_id } });
+      await Product.increment('stock', {
+        by: item.quantity,
+        where: { product_id: item.product_id },
+        transaction
+      });
+      await Product.decrement('sold_count', {
+        by: item.quantity,
+        where: { product_id: item.product_id },
+        transaction
+      });
     }
 
-    await order.update({ status: 'cancelled' });
+    await order.update({ status: 'cancelled' }, { transaction });
+    await transaction.commit();
 
     res.json({
       success: true,
       message: '订单取消成功'
     });
   } catch (error) {
+    if (!transaction.finished) {
+      await transaction.rollback();
+    }
     console.error('取消订单错误:', error);
     res.status(500).json({ success: false, message: '取消订单失败' });
   }

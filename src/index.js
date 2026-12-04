@@ -1,47 +1,23 @@
-const express = require('express');
-const cors = require('cors');
-const dotenv = require('dotenv');
-
-dotenv.config();
-
-const app = express();
-
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
-app.use('/uploads', express.static('uploads'));
-
-const productRoutes = require('./routes/products');
-const categoryRoutes = require('./routes/categories');
-const userRoutes = require('./routes/users');
-const cartRoutes = require('./routes/cart');
-const orderRoutes = require('./routes/orders');
-const addressRoutes = require('./routes/addresses');
-
-app.use('/api/products', productRoutes);
-app.use('/api/categories', categoryRoutes);
-app.use('/api/users', userRoutes);
-app.use('/api/cart', cartRoutes);
-app.use('/api/orders', orderRoutes);
-app.use('/api/addresses', addressRoutes);
-
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', message: 'API服务运行中' });
-});
-
-app.use((err, req, res, next) => {
-  console.error(err.stack);
-  res.status(500).json({
-    success: false,
-    message: '服务器内部错误',
-    error: process.env.NODE_ENV === 'development' ? err.message : undefined
-  });
-});
+const app = require('./app');
+const { testConnection, sequelize } = require('./config/database');
 
 const PORT = process.env.PORT || 3000;
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, async () => {
   console.log(`API服务已启动: http://localhost:${PORT}`);
   console.log(`健康检查: http://localhost:${PORT}/api/health`);
+  await testConnection();
 });
+
+// 优雅退出：先停止接收新请求，再关闭数据库连接池
+const shutdown = async (signal) => {
+  console.log(`\n收到 ${signal}，正在关闭服务...`);
+  server.close(async () => {
+    await sequelize.close().catch(() => {});
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 5000).unref();
+};
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

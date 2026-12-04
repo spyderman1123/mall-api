@@ -3,10 +3,16 @@
   "version": "1.0.0",
   "description": "小兔鲜电商网站后端API",
   "main": "src/index.js",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
-    "start:prod": "node -r dotenv/config src/index.js dotenv_config_path=.env.production"
+    "start:prod": "node -r dotenv/config src/index.js dotenv_config_path=.env.production",
+    "db:init": "node scripts/db-init.js",
+    "db:reset": "node scripts/db-init.js --reset",
+    "test:smoke": "node scripts/smoke-test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
